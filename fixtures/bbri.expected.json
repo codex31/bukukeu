@@ -1,0 +1,17 @@
+{
+ "source_url": "https://www.ir-bri.com/misc/QR/2025/FY-2025.pdf",
+ "sha256": "703b82183e331ab8c04095db06c01b790606bbbf0df25efffed18018b229a5bc",
+ "page_count": 445,
+ "fields": {
+  "revenue": 207783368000000.0,
+  "total_assets": 2135371105000000.0,
+  "total_liabilities": 1804429671000000.0,
+  "equity": 330941434000000.0
+ },
+ "scale": "millions",
+ "balance_ok": true,
+ "comparatives": {
+  "revenue": 199266252000000.0,
+  "total_assets": 1992186906000000.0
+ }
+}

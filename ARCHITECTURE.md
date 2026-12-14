@@ -12,7 +12,7 @@ flowchart LR
   U[Browser: index.html<br/>drag-drop / browse] -->|POST /api/upload multipart pdf| S[Flask app.routes]
   S --> V{Validate<br/>%PDF- magic, ≤25MB}
   V -->|invalid| E[400 / 413 JSON error]
-  V --> X[extraction._extract_paged<br/>pypdf, layout mode, OCR fallback]
+  V --> X[extraction._extract_paged<br/>pdftotext -layout primary, pypdf + OCR fallbacks]
   X -->|text < 50 chars after OCR| E2[422 no extractable text]
   X --> P[parse_financials<br/>labels, numbers, scale, currency]
   P --> M[compute_metrics<br/>margins, ROA/ROE, DER, turnover]
@@ -28,7 +28,7 @@ flowchart LR
 
 | Piece | Role |
 |---|---|
-| `extract_pdf_text(data)` | `pypdf.PdfReader` text per page; fallback `pdftotext -layout - -`; OCR fallback (`pdftoppm` + `tesseract`, ENG, ≤50pp) when extracted text is near-empty. |
+| `extract_pdf_text(data)` | `pdftotext -layout - -` per page (primary: preserves statement columns pypdf scrambles); fallback `pypdf.PdfReader` when poppler absent or layout yields <50 chars; OCR fallback (`pdftoppm` + `tesseract`, ENG, ≤50pp) when extracted text is near-empty. |
 | `parse_number(token)` | ID `1.234.567,89`, EN `1,234,567.89`, thousands, decimals, `(1,234)` negatives. Single-separator 3-digit (`1.234`) = ID thousands (documented misread risk for EN decimals). |
 | `first_value_in_line(line)` | First number after a label; skips a leading year column. |
 | `detect_scale(text)` | `dalam jutaan/miliaran/triliunan/ribuan`, `in millions/billions/trillions/thousands` → multiplier. EPS is never scaled. |

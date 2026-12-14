@@ -8,6 +8,21 @@ MAJOR = breaking changes. Single source of truth: [`VERSION`](VERSION).
 
 ## [Unreleased]
 
+## [1.0.0-alpha.17] - 2026-12-14
+
+### Added
+- (#14) Real-PDF regression corpus: tracked `fixtures/<name>.txt` (`pdftotext -layout` text) + `<name>.expected.json` (`source_url`, `sha256`, `page_count`, fields, comparatives, scale, balance_ok, guardrail expectations) for TLKM, CLEO, BBCA, BBRI, SKLT, LPLI. `eval_reports.py` evaluates fixtures alongside the PDF corpus: 6 PASS, legacy corpus still SKIP without its (gitignored) PDFs.
+- (#14) Output guardrails in the parser post-pass: negative revenue and exact cross-field duplicate values null the lower-scored field; |net margin| > 2 nulls the lower-scored of revenue/net income when revenue evidence lacks a total marker (`jumlah|total|neto`) while a total-revenue row exists, otherwise flags; margin in (1, 2] flags; %-sourced evidence flags; negative comparative revenue is dropped. Every action lands in `field_meta[field].guardrail` + `guardrail_warnings` and surfaces in the summary text — no silent edits (e.g. LPLI revenue now nulls with a warning instead of printing an absurd margin).
+
+### Changed
+- (#14) `pdftotext -layout` is now the primary extractor (pypdf fallback when poppler is absent or layout yields <50 chars): layout columns survive extraction, fixing multi-year statements pypdf scrambled (TLKM) and running 10–15× faster on the corpus.
+
+### Fixed
+- (#14) `dana syirkah temporer` joins the balance identity (`assets = liabilities + syirkah + equity`) only when it improves the balance — BBCA presents it outside liabilities, BBRI already includes it in total liabilities.
+- (#14) Scale detection scans statement headings over the full document (was capped at the first 6000 lines; SKLT's statements start ~line 8100 and were scaled by a highlights note).
+- (#14) Year-header reach widened 30 → 300 lines, and single-year-locked statement columns inherit header comparatives (BBRI: header sits 41+ lines above TOTAL ASET, regions lock only [2025]).
+- (#14) Segment-breakdown rows whose parts sum to the total no longer leak a segment amount as the prior-year comparative (TLKM revenue).
+
 ## [1.0.0-alpha.16] - 2026-12-14
 
 ### Fixed

@@ -39,6 +39,7 @@ from app.parser import parse_financials
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORPUS = os.path.join(HERE, "corpus")
 METRICS_TOL = 0.0011
+FIXTURES = os.path.join(HERE, "fixtures")
 
 
 def _close(got, want, tol):
@@ -81,6 +82,24 @@ def evaluate(parsed, exp):
             got = m.get(key)
             if got is None or abs(got - want) > METRICS_TOL:
                 fails.append(f"metrics.{key}: got {got}, want {want}")
+    for key, want in exp.get("comparatives", {}).items():
+        got = parsed.get("comparatives", {}).get(key)
+        if want is None:
+            if got is not None:
+                fails.append(f"comparatives.{key}: expected absent, got {got:g}")
+        elif got is None:
+            fails.append(f"comparatives.{key}: MISSING, want {want:g}")
+        elif not _close(got, want, tol):
+            fails.append(f"comparatives.{key}: got {got:g}, want {want:g}")
+    if "scale" in exp and parsed["scale"] != exp["scale"]:
+        fails.append(f"scale: got {parsed['scale']}, want {exp['scale']}")
+    if "balance_ok" in exp:
+        m = compute_metrics({**fields, **parsed.get("components", {})}, parsed.get("comparatives"), parsed["period"].get("months"))
+        if m.get("balance_ok") != exp["balance_ok"]:
+            fails.append(f"balance_ok: got {m.get('balance_ok')}, want {exp['balance_ok']}")
+    for frag in exp.get("guardrail_contains", []):
+        if not any(frag in w for w in parsed.get("guardrail_warnings") or []):
+            fails.append(f"guardrail_contains: no warning containing {frag!r} (got {parsed.get('guardrail_warnings')})")
     return fails
 
 
@@ -92,6 +111,19 @@ def run_one(name):
         exp = json.load(fh)
     with open(pdf, "rb") as fh:
         text, _ = extract_pdf_text(fh.read())
+    parsed = parse_financials(text)
+    fails = evaluate(parsed, exp)
+    return ("FAIL" if fails else "PASS"), fails, parsed
+
+def run_fixture(name):
+    base = os.path.join(FIXTURES, name[len("fixtures/"):])
+    txt = base + ".txt"
+    if not os.path.exists(txt):
+        return "SKIP", [f"txt missing: {txt}"], None
+    with open(base + ".expected.json") as fh:
+        exp = json.load(fh)
+    with open(txt) as fh:
+        text = fh.read()
     parsed = parse_financials(text)
     fails = evaluate(parsed, exp)
     return ("FAIL" if fails else "PASS"), fails, parsed
@@ -136,12 +168,14 @@ def main(argv):
             print("corpus/ empty — add reports: python3 eval_reports.py --init <name> <file.pdf>")
             return 0
         names = sorted(f[: -len(".expected.json")] for f in os.listdir(CORPUS) if f.endswith(".expected.json"))
+        if os.path.isdir(FIXTURES):
+            names += ["fixtures/" + f[: -len(".expected.json")] for f in sorted(os.listdir(FIXTURES)) if f.endswith(".expected.json")]
     if not names:
         print("corpus/ empty — add reports: python3 eval_reports.py --init <name> <file.pdf>")
         return 0
     counts = {"PASS": 0, "FAIL": 0, "SKIP": 0}
     for name in names:
-        status, fails, parsed = run_one(name)
+        status, fails, parsed = run_fixture(name) if name.startswith("fixtures/") else run_one(name)
         counts[status] += 1
         tag = ""
         if parsed:

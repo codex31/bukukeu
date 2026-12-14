@@ -1,0 +1,12 @@
+{
+ "source_url": "https://indopremier.com/xdir/news/LAPORAN%20KEUANGAN//2025/q1//BBCA_Q1_2025.pdf",
+ "sha256": "e2d5698498f88a154bc883076030e69087037ed4ecdeda211713e383d3757bec",
+ "page_count": 213,
+ "fields": {
+  "total_assets": 1533763445000000.0,
+  "total_liabilities": 1278027110000000.0,
+  "equity": 246520509000000.0
+ },
+ "scale": "millions",
+ "balance_ok": true
+}

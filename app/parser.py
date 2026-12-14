@@ -288,7 +288,7 @@ def detect_scale(text):
     # statement-header scale wins over prose mentions elsewhere (audit: "in trillions" prose vs table "in millions")
     lines = text.splitlines()
     head_rx = [re.compile(p, re.I) for _, p in STATEMENT_HEADINGS] + [re.compile(r"key figures", re.I)]
-    for i, ln in enumerate(lines[:6000]):
+    for i, ln in enumerate(lines):  # full-doc scan: SKLT statements start ~line 8109, past old 6000 cap (issue #14); TOC headings carry no scale in window, scan continues
         if any(rx.search(ln) for rx in head_rx):
             near = "\n".join(lines[i:i + 4]).lower()
             if UNITS_RX.search(near):
@@ -528,7 +528,7 @@ def parse_financials(text, line_pages=None):
             if not re.search(r"\d{3,}|[.,]\d{3}|\d\s\d{3}", _rest):
                 year_header[_i] = _yd
     def _hdr_at(eff_idx):
-        for _j in range(eff_idx, max(-1, eff_idx - 31), -1):
+        for _j in range(eff_idx, max(-1, eff_idx - 301), -1):  # 300-line reach: BBRI balance header sits 41+ lines above TOTAL ASET (issue #14); nearest header above still wins
             if _j in year_header:
                 return year_header[_j]
         return None
@@ -548,7 +548,7 @@ def parse_financials(text, line_pages=None):
                 continue
             region = region_of[idx]
             col_years = columns.get(region) if region else None
-            _hx = _hdr_at(idx) if not col_years else None
+            _hx = _hdr_at(idx)
             # ponytail: EPS is a per-share decimal — the grouped-amount rule merges
             # space-separated columns ("125 100" -> 125100, issue #6); toks path picks the column.
             amounts = [] if field == "eps" else amounts_in_line(line, len(col_years) if col_years else (len(_hx) if _hx else None))
@@ -563,11 +563,17 @@ def parse_financials(text, line_pages=None):
                         if idx - _k >= 0 and amounts_in_line(lines[idx - _k]):
                             amounts, eff_idx = amounts_in_line(lines[idx - _k]), idx - _k
                             break
-            hdr = _hdr_at(eff_idx) if not col_years else None
+            hdr = _hdr_at(eff_idx)
             value, col_year, prior, col_values = None, None, None, None
             pct_src = False
             if amounts:
-                if col_years and period["year"] in col_years and col_years.index(period["year"]) < len(amounts):
+                # segment-breakdown columns sum to the total (TLKM revenue: 105.898+8.929+15.300+10.673+5.942=146.742):
+                # last column is the total, prior-year comparative is NOT second-to-last segment
+                _brk = (len(amounts) >= 3 and amounts[-1] is not None and all(a is not None for a in amounts[:-1])
+                        and abs(sum(amounts[:-1]) - amounts[-1]) <= max(1.0, 0.005 * abs(amounts[-1])))
+                if _brk and len(amounts) > len(col_years or hdr or ()) :
+                    value, col_year = amounts[-1], period["year"]
+                elif col_years and period["year"] in col_years and col_years.index(period["year"]) < len(amounts):
                     ci = col_years.index(period["year"])
                     value, col_year = amounts[ci], period["year"]
                     others = [j for j in range(len(col_years)) if j != ci and j < len(amounts)]
@@ -575,6 +581,12 @@ def parse_financials(text, line_pages=None):
                         prev = period["year"] - 1
                         prior = amounts[col_years.index(prev)] if prev in col_years and col_years.index(prev) < len(amounts) else amounts[others[0]]
                     col_values = {y: amounts[i] for i, y in enumerate(col_years) if i < len(amounts) and amounts[i] is not None}
+                    if prior is None and hdr and len(hdr) > len(col_years) and period["year"] in hdr:
+                        for _hi, _hy in enumerate(hdr):
+                            if _hi < len(amounts) and amounts[_hi] is not None:
+                                col_values.setdefault(_hy, amounts[_hi])
+                        if period["year"] - 1 in col_values:
+                            prior = col_values[period["year"] - 1]
                 elif hdr and period["year"] in hdr and hdr.index(period["year"]) < len(amounts):
                     ci = hdr.index(period["year"])
                     value, col_year = amounts[ci], period["year"]
@@ -584,15 +596,17 @@ def parse_financials(text, line_pages=None):
                         prior = amounts[1]  # descending year columns (current first): prior is next column
                     col_values = {y: amounts[i] for i, y in enumerate(hdr) if i < len(amounts) and amounts[i] is not None}
                 elif hdr and len(hdr) >= 4 and len(amounts) >= len(hdr):
-                    value, prior = amounts[-1], amounts[-2]
-                    if len(amounts) == len(hdr):
+                    value, prior = amounts[-1], (None if _brk else amounts[-2])
+                    if len(amounts) == len(hdr) and not _brk:
                         col_values = {y: a for y, a in zip(hdr, amounts) if a is not None}
                 elif len(amounts) >= 4:  # multi-year highlight table, no year header captured
-                    value, prior = amounts[-1], amounts[-2]
+                    value, prior = amounts[-1], (None if _brk else amounts[-2])
                 else:
                     value = amounts[0]
             else:
                 toks = _eps_toks(line) if field == "eps" else [parse_number(m.group()) for m in NUM_RE.finditer(line) if not re.fullmatch(r"(19|20)\d\d", m.group().strip("()"))]
+                _brk_t = (field != "eps" and len(toks) >= 3 and toks[-1] is not None and all(t is not None for t in toks[:-1])
+                          and abs(sum(toks[:-1]) - toks[-1]) <= max(1.0, 0.005 * abs(toks[-1])))
                 if field == "eps" and col_years and period["year"] in col_years and col_years.index(period["year"]) < len(toks):
                     value = toks[col_years.index(period["year"])]
                     col_year = period["year"]
@@ -601,12 +615,12 @@ def parse_financials(text, line_pages=None):
                 elif hdr and period["year"] in hdr and len(toks) >= len(hdr):
                     value = toks[hdr.index(period["year"])]
                     col_year = period["year"]
-                    if len(toks) == len(hdr):
+                    if len(toks) == len(hdr) and not _brk_t:
                         col_values = {y: t for y, t in zip(hdr, toks) if t is not None}
                 elif hdr and len(hdr) >= 4 and len(toks) >= len(hdr):
                     value = toks[-1]
                     col_year = period["year"]
-                    if len(toks) == len(hdr):
+                    if len(toks) == len(hdr) and not _brk_t:
                         col_values = {y: t for y, t in zip(hdr, toks) if t is not None}
                 else:
                     value = (_eps_toks(line) or [None])[0] if field == "eps" else first_value_in_line(line)
@@ -759,6 +773,62 @@ def parse_financials(text, line_pages=None):
             evidence["ebitda"] = f"derived: operating_income + depreciation/amortization notes ({_da_n} line{'s' if _da_n > 1 else ''})"
             field_meta["ebitda"] = {"level": "derived", "match": "derived", "table": field_meta.get("operating_income", {}).get("table"), "column_year": period["year"], "page": field_meta.get("operating_income", {}).get("page"), "score": field_meta.get("operating_income", {}).get("score")}
     components = {k: fields.pop(k) for k in ("current_assets", "noncurrent_assets", "current_liabilities", "noncurrent_liabilities", "nci") if k in fields}
+    # dana syirkah temporer (Islamic banks): feeds balance identity in metrics; first match = consolidated statement
+    for _i, _ln in enumerate(lines):
+        if not re.search(r"dana\s+syirkah\s+temporer|temporary\s+syirkah\s+funds", _ln, re.I):
+            continue
+        _amts = amounts_in_line(_ln)
+        if not _amts:
+            continue
+        _hx2 = _hdr_at(_i)
+        _v = _amts[_hx2.index(period["year"])] if _hx2 and period["year"] in _hx2 and _hx2.index(period["year"]) < len(_amts) else _amts[0]
+        if _v is None:
+            continue
+        components["temporary_syirkah_funds"] = _v * mult
+        evidence["temporary_syirkah_funds"] = _ln.strip()[:200]
+        field_meta["temporary_syirkah_funds"] = {"level": "component", "table": region_of[_i], "column_year": period["year"], "page": _page(_i), "score": 0}
+        break
+    # Issue #14 output guardrails: null unambiguous impossible values, flag the rest (reason -> field_meta).
+    guardrail_warnings = []
+
+    def _gr_null(name, reason):
+        fields.pop(name, None)
+        field_meta.setdefault(name, {})["guardrail"] = reason
+        guardrail_warnings.append(f"{name}: {reason}")
+
+    if fields.get("revenue") is not None and fields["revenue"] < 0:
+        _gr_null("revenue", "negative revenue nulled (impossible value)")
+    _related = {frozenset(p) for p in (("operating_income", "ebitda"), ("gross_profit", "operating_income"))}
+    _names = [n for n, v in fields.items() if v is not None]
+    for _i in range(len(_names)):
+        for _j in range(_i + 1, len(_names)):
+            _a, _b = _names[_i], _names[_j]
+            if _a not in fields or _b not in fields or frozenset((_a, _b)) in _related or fields[_a] != fields[_b] or fields[_a] == 0:
+                continue
+            _lose = _a if (field_meta.get(_a, {}).get("score") or 0) <= (field_meta.get(_b, {}).get("score") or 0) else _b
+            _gr_null(_lose, f"exact duplicate value with {_b if _lose == _a else _a} nulled (lower score)")
+    _rev, _net = fields.get("revenue"), fields.get("net_income")
+    if _rev and _net is not None and _rev > 0:
+        _nm = abs(_net / _rev)
+        if _nm > 2:
+            if re.search(r"jumlah|total|neto", evidence.get("revenue", ""), re.I):
+                guardrail_warnings.append(f"net margin {_nm:.1f} > 2 — flagged only, revenue evidence has total marker")
+                field_meta.setdefault("revenue", {})["guardrail"] = f"net margin {_nm:.1f} > 2 (flagged)"
+            elif any(re.search(r"(jumlah|total|neto)\s+(pendapatan|penjualan|revenue|sales)|pendapatan\s+usaha", _l, re.I) and amounts_in_line(_l) for _l in lines):
+                _gr_null("revenue", f"net margin {_nm:.1f} > 2 and revenue evidence lacks total marker while a total-revenue row exists — nulled")
+            else:
+                _lose2 = "revenue" if (field_meta.get("revenue", {}).get("score") or 0) <= (field_meta.get("net_income", {}).get("score") or 0) else "net_income"
+                _gr_null(_lose2, f"net margin {_nm:.1f} > 2 — lower-scored nulled")
+        elif _nm > 1:
+            guardrail_warnings.append(f"net margin {_nm:.1f} in (1, 2] — flagged (possible holding-company disposal gains)")
+            field_meta.setdefault("revenue", {})["guardrail"] = f"net margin {_nm:.1f} in (1, 2] (flagged)"
+    for _n, _v in list(fields.items()):
+        if _v is not None and "%" in evidence.get(_n, "") and field_meta.get(_n, {}).get("level") != "derived":
+            field_meta.setdefault(_n, {})["guardrail"] = "evidence line contains % — value may be a percent figure (flagged)"
+            guardrail_warnings.append(f"{_n}: evidence line contains % (flagged)")
+    if priors.get("revenue") is not None and priors["revenue"] < 0:
+        priors.pop("revenue", None)
+        guardrail_warnings.append("comparatives.revenue: negative revenue nulled")
     company = None
     m = re.search(r"\b(PT\s+[A-Z][A-Za-z0-9&.\- ()]{2,60}?)(?:\bTbk\b|\n|$)", text[:8000])
     if m:
@@ -780,7 +850,7 @@ def parse_financials(text, line_pages=None):
         periods_out[str(_y)] = {f: _pf.get(f) for f in FIELDS}
         if _y in period_meta or _y == period["year"]:
             period_meta_out[str(_y)] = {**period_meta.get(_y, {}), **(field_meta if _y == period["year"] else {})}
-    return {"fields": fields, "evidence": evidence, "scale": scale_name,
+    return {"fields": fields, "evidence": evidence, "scale": scale_name, "guardrail_warnings": guardrail_warnings,
             "currency": currency, "field_currency": field_currency,
             "years": years, "company": company, "period": period,
             "field_meta": field_meta, "components": components,

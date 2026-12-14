@@ -70,32 +70,25 @@ def _extract_paged(data):
                 return _otext, _opages, _olp, _proc
         return text, pages, line_pages, None
 
+    # Issue #14: -layout primary — keeps label/amount pairing, 10-15x faster than pypdf on real filings.
+    # Fallback: pypdf when pdftotext unavailable or yields no usable text.
+    try:
+        layout = _pdftotext()
+    except Exception:
+        layout = None
+    if layout and len(layout.strip()) >= 50:
+        _t, _lp, _lcount = _layout_pages(layout)
+        return _done(_t, _lcount, _lp)
     try:
         from pypdf import PdfReader
         reader = PdfReader(io.BytesIO(data))
         pages = [(p.extract_text() or "") for p in reader.pages]
-        text, line_pages = _join_pages(pages)
     except Exception:
-        layout = _pdftotext()
         if layout is None:
             raise ValueError("Could not read PDF (corrupt or unsupported?)")
         _t, _lp, _lcount = _layout_pages(layout)
         return _done(_t, _lcount, _lp)
-    # ponytail: pypdf splits label/amount columns into blocks on some bank PDFs (Mandiri IR);
-    # symptom = long runs of amounts-only lines -> prefer -layout pairing. Upgrade: layout-aware table parse.
-    _amt_only = re.compile(r"^[\d.(),\-–—\s/]+$")
-    _run = _best = 0
-    for _ln in text.splitlines():
-        if _ln.strip() and any(c.isdigit() for c in _ln) and _amt_only.match(_ln.strip()):
-            _run += 1
-            _best = max(_best, _run)
-        elif _ln.strip():
-            _run = 0
-    if _best >= 12:
-        layout = _pdftotext()
-        if layout and len(layout) > len(text) * 0.5:
-            _t, _lp, _lcount = _layout_pages(layout)
-            return _done(_t, len(pages), _lp)
+    text, line_pages = _join_pages(pages)
     return _done(text, len(pages), line_pages)
 
 

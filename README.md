@@ -4,7 +4,7 @@ Upload a stock financial report (PDF) and get extracted financials, ratios, and
 the reporting currency — processed locally by deterministic NLP, with an
 optional LLM summary.
 
-Current version: **V1.0.0-alpha.16** (see [CHANGELOG.md](CHANGELOG.md)). Versioning
+Current version: **V1.0.0-alpha.17** (see [CHANGELOG.md](CHANGELOG.md)). Versioning
 follows [Semantic Versioning](https://semver.org/): see
 [Versioning](#versioning).
 
@@ -13,7 +13,7 @@ follows [Semantic Versioning](https://semver.org/): see
 Requirements: Python 3.12+ (developed on Termux / Python 3.14):
 `pip install -r requirements.txt` (Flask + `pypdf`, plus pinned
 `rapidfuzz`/`nltk` parser layers — parser degrades gracefully without them).
-Optional system tools: `pdftotext` (poppler) text fallback, and
+Optional system tools: `pdftotext` (poppler) primary text extraction (pypdf fallback), and
 `pdftoppm` + `tesseract` (ENG) OCR fallback for scanned PDFs.
 
 ```sh
@@ -32,7 +32,7 @@ python3 test_server.py   # unit + HTTP end-to-end self-check, expects ALL CHECKS
 | Endpoint | Description |
 |---|---|
 | `GET /` | Upload page (`index.html`) |
-| `GET /api/health` | `{"ok": true, "version": "V1.0.0-alpha.16", "llm": <bool>}` |
+| `GET /api/health` | `{"ok": true, "version": "V1.0.0-alpha.17", "llm": <bool>}` |
 | `POST /api/upload` | Multipart field `pdf` → JSON result (below) |
 
 `POST /api/upload` returns extracted fields, evidence lines, ratios,

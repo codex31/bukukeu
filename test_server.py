@@ -138,6 +138,63 @@ assert _r13["fields"]["revenue"] == 847300 * 1e6, _r13["evidence"].get("revenue"
 assert _r13["fields"]["eps"] == 730.83, _r13["fields"]
 print("Issue #13 OK: Jumlah Pendapatan total wins, Laba bersih per saham matches")
 
+# issue #14: output guardrails null impossible values / flag the rest; flags reach summary text
+_r14a = server.parse_financials(
+    "PT X\nLaporan Laba Rugi 31 Desember 2025\n(Dalam jutaan Rupiah)\nTotal Pendapatan (1.000)\nLaba bersih 500\n")
+assert "revenue" not in _r14a["fields"], _r14a["fields"]
+assert any("negative revenue" in w for w in _r14a["guardrail_warnings"]), _r14a["guardrail_warnings"]
+_r14a2 = server.parse_financials(
+    "PT X\nLaporan Posisi Keuangan 31 Desember 2025\n(Dalam jutaan Rupiah)\n"
+    "Total Aset 2.000.000\nTotal Liabilitas 1.500.000\nTotal Ekuitas 500.000\n"
+    "Laporan Laba Rugi\nLaba tahun berjalan 500.000\n")
+assert ("equity" in _r14a2["fields"]) != ("net_income" in _r14a2["fields"]), _r14a2["fields"]
+assert any("duplicate" in w for w in _r14a2["guardrail_warnings"]), _r14a2["guardrail_warnings"]
+assert "duplicate" in _r14a2["field_meta"][("net_income" if "equity" in _r14a2["fields"] else "equity")].get("guardrail", "")
+_r14b = server.parse_financials(
+    "PT X\nLaporan Laba Rugi 31 Desember 2025\n(Dalam jutaan Rupiah)\nJumlah Pendapatan 100.000\nLaba bersih 300.000\n")
+assert _r14b["fields"]["revenue"] == 100000 * 1e6 and _r14b["fields"]["net_income"] == 300000 * 1e6, _r14b["fields"]
+assert any("flagged only" in w for w in _r14b["guardrail_warnings"]), _r14b["guardrail_warnings"]
+_r14c = server.parse_financials(
+    "PT X\nLaporan Laba Rugi 31 Desember 2025\n(Dalam jutaan Rupiah)\nJumlah Pendapatan 100.000\nLaba bersih 150.000\n")
+assert _r14c["fields"]["revenue"] == 100000 * 1e6, _r14c["fields"]
+assert any("(1, 2]" in w for w in _r14c["guardrail_warnings"]), _r14c["guardrail_warnings"]
+assert "guardrail:" in server.template_summary(_r14c, server.compute_metrics(_r14c["fields"], _r14c["comparatives"], _r14c["period"].get("months")))
+# issue #14: segment-breakdown row (parts sum to total) is not a multi-year row (TLKM)
+_r14d = server.parse_financials(
+    "PT X\nLaporan Laba Rugi 31 Desember 2025\n(Dalam miliar Rupiah)\nJumlah Pendapatan 105.898 8.929 15.300 10.673 5.942 146.742\n")
+assert _r14d["fields"]["revenue"] == 146742e9, _r14d["fields"]
+assert _r14d["comparatives"].get("revenue") != 5942e9, _r14d["comparatives"]
+# issue #14: statement heading past old 6000-line scan cap still wins scale (SKLT)
+_filler = "\n".join("halaman" for _ in range(6100))
+_r14e = server.parse_financials(
+    "PT X\nIkhtisar dalam Miliar Rp 5.000\n" + _filler +
+    "\nLaporan Posisi Keuangan\n(Disajikan dalam Rupiah)\nTotal Aset 1.522.025.167.907\n")
+assert _r14e["scale"] == "units", _r14e["scale"]
+assert _r14e["fields"]["total_assets"] == 1522025167907, _r14e["fields"]
+# issue #14: year header >30 lines above the total still yields comparatives (BBRI)
+_r14f = server.parse_financials(
+    "PT Bank\nLaporan Posisi Keuangan 31 Desember 2025\n(Dalam jutaan Rupiah)\n2025 2024\n"
+    + "\n".join("rincian" for _ in range(60)) + "\nTOTAL ASET 2.135.371.105 1.992.186.906\n")
+assert _r14f["comparatives"]["total_assets"] == 1992186906 * 1e6, _r14f["comparatives"]
+# issue #14: dana syirkah temporer joins the balance identity only when it improves it
+assert server.compute_metrics({"total_assets": 1000e6, "total_liabilities": 700e6, "equity": 200e6,
+                                "temporary_syirkah_funds": 100e6}, {})["balance_ok"] is True
+assert server.compute_metrics({"total_assets": 1000e6, "total_liabilities": 800e6, "equity": 200e6,
+                                "temporary_syirkah_funds": 100e6}, {})["balance_ok"] is True
+_r14g = server.parse_financials(
+    "PT Bank\nLaporan Posisi Keuangan 31 Desember 2025\n(Dalam jutaan Rupiah)\n"
+    "Total Aset 1.000.000\nTotal Liabilitas 700.000\nDana Syirkah Temporer 100.000\nTotal Ekuitas 200.000\n")
+assert _r14g["components"].get("temporary_syirkah_funds") == 100000 * 1e6, _r14g["components"]
+assert server.compute_metrics({**_r14g["fields"], **_r14g["components"]},
+                               _r14g["comparatives"], _r14g["period"].get("months"))["balance_ok"] is True
+_r14h = server.parse_financials(
+    "PT X\nLaporan Posisi Keuangan 31 Desember 2025\n(Dalam jutaan Rupiah)\n"
+    "Total Aset 1.000.000\nTotal Liabilitas 700.000\nTotal Ekuitas 200.000\n")
+_m14h = server.compute_metrics({**_r14h["fields"], **_r14h["components"]}, _r14h["comparatives"], _r14h["period"].get("months"))
+assert _m14h["balance_ok"] is False, _m14h
+assert "balance check failed" in server.template_summary(_r14h, _m14h)
+print("Issue #14 OK: guardrails (null/flag tiers), syirkah identity, full-doc scale scan, breakdown sums, 300-line header reach")
+
 # --- currency detection ---
 assert p["currency"]["code"] == "IDR" and p["currency"]["confidence"] == "high", p["currency"]
 assert p["currency"]["symbol"] == "Rp"
@@ -204,8 +261,8 @@ assert server.detect_period_months("Gaji bulanan dibayar setiap bulan\n") is Non
 assert server.detect_period_months("Untuk periode satu bulan yang berakhir 31 Agustus 2026\n") == 1
 assert server.detect_period_months("For the month ended August 31, 2026\n") == 1
 assert server.detect_period_months("LAPORAN POSISI KEUANGAN (NERACA) BULANAN\n") == 1
-assert server.VERSION == "1.0.0-alpha.16", server.VERSION
-assert "V1.0.0-alpha.16" in open("index.html").read()
+assert server.VERSION == "1.0.0-alpha.17", server.VERSION
+assert "V1.0.0-alpha.17" in open("index.html").read()
 
 # subtotal labels must skip component lines; prose EBITDA ignored; "Kas dan bank" label
 ps = server.parse_financials("Total Aset Lancar 100\nTotal Aset Tidak Lancar 150\nTOTAL ASET 250\nTotal liabilitas jangka pendek 40\nTotal liabilitas jangka panjang 50\nTOTAL LIABILITAS 90\nKas dan bank 777\namortisasi (EBITDA) dibagi bunga\n1\n")

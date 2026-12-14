@@ -1,0 +1,19 @@
+{
+ "source_url": "https://www.telkom.co.id/minio/show/data/lampiran/1778544388122_original_LK-Konsolidasian-Telkom-Tahun-2025-Audited-Bahasa.pdf",
+ "sha256": "aa74ace935097be5f4b012009b23db6e1715edbb6a11cc885a03afdeab28b9ca",
+ "page_count": 126,
+ "fields": {
+  "total_assets": 287759000000000.0,
+  "total_liabilities": 137222000000000.0,
+  "equity": 150537000000000.0,
+  "revenue": 146742000000000.0,
+  "net_income": 24458000000000.0,
+  "eps": 179.83,
+  "cash": 34228000000000.0
+ },
+ "scale": "billions",
+ "balance_ok": true,
+ "comparatives": {
+  "total_assets": 291389000000000.0
+ }
+}

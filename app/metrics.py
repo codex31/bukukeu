@@ -25,7 +25,14 @@ def compute_metrics(f, comparatives=None, months=None):
     ast_den = avg_assets if avg_assets and avg_assets > 0 else None
     eq_end = f.get("equity") if f.get("equity") and f.get("equity") > 0 else None
     assets, liab, eqv = f.get("total_assets"), f.get("total_liabilities"), f.get("equity")
-    balance_diff = assets - liab - eqv if None not in (assets, liab, eqv) else None
+    # Islamic banks: assets = liab + dana syirkah temporer + equity when syirkah sits outside liab
+    # (BBCA Q1'25). BBRI's TOTAL LIABILITAS already includes it — apply only if it improves balance.
+    balance_diff = None
+    if None not in (assets, liab, eqv):
+        balance_diff = assets - liab - eqv
+        _syrk = f.get("temporary_syirkah_funds") or 0
+        if _syrk and abs(balance_diff - _syrk) < abs(balance_diff):
+            balance_diff -= _syrk
     balance_ok = None if balance_diff is None else abs(balance_diff) <= max(1.0, 0.005 * abs(assets))
     _prev_rev, _prev_net = comparatives.get("revenue"), comparatives.get("net_income")
     _ca, _cl = f.get("current_assets"), f.get("current_liabilities")

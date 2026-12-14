@@ -1,0 +1,14 @@
+{
+ "source_url": "https://www.star-pacific.co.id/wp-content/uploads/2026/04/Laporan-Tahunan-Annual-Report-2025-PT-Star-Pacific-Tbk_compressed.pdf",
+ "sha256": "602b31a25ec3070c6fd25953bbf2e37feac07efe5f2de08439f23e25885afb46",
+ "page_count": 220,
+ "fields": {
+  "eps": 730.83,
+  "revenue": null
+ },
+ "scale": "millions",
+ "balance_ok": true,
+ "guardrail_contains": [
+  "net margin 51.5 > 2"
+ ]
+}

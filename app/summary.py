@@ -39,6 +39,10 @@ def template_summary(parsed, metrics):
         warn.append("negative equity — ROE not meaningful")
     if metrics.get("roe") is not None and metrics["roe"] < 0:
         warn.append("negative ROE")
+    for _w in parsed.get("guardrail_warnings") or []:
+        warn.append(f"guardrail: {_w}")
+    if metrics.get("balance_ok") is False:
+        warn.append("balance check failed: assets != liabilities + equity (+ temporary syirkah funds if present) — treat parsed totals with caution")
     if warn:
         parts.append("Watch: " + "; ".join(warn) + ".")
     parts.append("Ratios computed from extracted fields only — verify against source tables before investing.")
