@@ -76,6 +76,68 @@ for _cap in ("31 Desember 2025 dan 2024", "Untuk tahun yang berakhir 31 Desember
     assert set(_r7["periods"]) == {"2025", "2024"}, (_cap, _r7["periods"])
 print("Issue #7 OK: word-joined captions keep prior column, space-grouped amounts de-merge")
 
+# issue #8: explicit "(dalam Rupiah)" units declaration wins over a "(dalam Miliar Rupiah)" note elsewhere
+_r8 = server.parse_financials(
+    "LAPORAN POSISI KEUANGAN KONSOLIDASIAN\n(Disajikan dalam Rupiah, kecuali dinyatakan lain)\n"
+    "PENJUALAN NETO 2.825.631.197.247 2.696.813.747.786 NET SALES\n"
+    "Catatan: segmen disajikan (dalam Miliar Rupiah) untuk ringkasan.\n")
+assert _r8["scale"] == "units" and _r8["fields"]["revenue"] == 2825631197247.0, _r8
+print("Issue #8 OK: explicit rupiah-units declaration beats miliar note")
+
+# issue #9: parent-only supplementary schedule loses to consolidated even when the consolidated heading is long
+_r9 = server.parse_financials(
+    "LAPORAN POSISI KEUANGAN KONSOLIDASIAN " + "x" * 180 + "\n31 Desember 2025 2024\n"
+    "JUMLAH ASET 1.533.763.445 1.449.301.328 TOTAL ASSETS\n"
+    "INFORMASI TAMBAHAN\nLAPORAN POSISI KEUANGAN (ENTITAS INDUK SAJA)\n31 Desember 2025 2024\n"
+    "JUMLAH ASET 1.489.490.912 1.406.329.890 TOTAL ASSETS\n")
+assert _r9["fields"]["total_assets"] == 1533763445.0, _r9["evidence"].get("total_assets")
+print("Issue #9 OK: consolidated total_assets wins over parent-only schedule")
+
+# issue #10: footnote-marked/word-separated year columns ("2025 Notes 2024*)", "2025/ 2024*)/ 2024/") are headers
+_r10 = server.parse_financials(
+    "PT Bank\nTahun yang Berakhir pada Tanggal 31 Desember 2025 /\nYear Ended December 31,\nCatatan/\n2025 Notes 2024*)\n"
+    "(Disajikan dalam jutaan Rupiah)\n31 Desember 2025 2024\n"
+    "Total Pendapatan Bunga dan Syariah 207.783.368 199.266.252\n"
+    "TOTAL ASET 2.135.371.105 1.992.186.906 1.965.414.954 TOTAL ASSETS\n")
+assert _r10["comparatives"]["total_assets"] == 1992186906 * 1e6, _r10["comparatives"]
+assert _r10["comparatives"]["revenue"] == 199266252 * 1e6, _r10["comparatives"]
+_r10b = server.parse_financials(
+    "PT Bank 31 Desember 2025\n31 Desember 31 Desember January 1,\n2025/ 2024*)/ 2024/\n"
+    "(Disajikan dalam jutaan Rupiah)\nTOTAL ASET 2.135.371.105 1.992.186.906 1.965.414.954 TOTAL ASSETS\n")
+assert _r10b["comparatives"]["total_assets"] == 1992186906 * 1e6, _r10b["comparatives"]
+print("Issue #10 OK: comparatives survive '2025 Notes 2024*)' and restated opening columns")
+
+# issue #11: flattened single-line statement (one huge line) splits back into rows; prose mention loses
+_flat = ("LAPORAN POSISI KEUANGAN KONSOLIDASIAN 31 Desember 2025 2024 2023 (dalam miliar Rupiah) "
+         "Jumlah Aset Lancar 61.766 63.080 55.613 ASET TIDAK LANCAR Jumlah Aset Tidak Lancar 225.993 228.309 224.389 "
+         "JUMLAH ASET 287.759 291.389 280.002 LIABILITAS DAN EKUITAS Jumlah Liabilitas Jangka Pendek 80.000 81.000 79.000 "
+         "Jumlah Liabilitas Jangka Panjang 51.489 52.000 50.000 JUMLAH LIABILITAS 131.489 133.000 129.000 "
+         "Jumlah Ekuitas 156.270 158.000 151.000 JUMLAH LIABILITAS DAN EKUITAS 287.759 291.389 280.002 "
+         "sebesar Rp144.713 miliar yang merupakan 50% dari total aset konsolidasian. Seperti dibahas selanjutnya dalam catatan atas laporan keuangan tahunan.\n")
+_r11 = server.parse_financials(_flat)
+assert _r11["fields"]["total_assets"] == 287759e9, _r11["evidence"].get("total_assets")
+assert _r11["fields"]["total_liabilities"] == 131489e9, _r11["evidence"].get("total_liabilities")
+assert _r11["fields"]["equity"] == 156270e9, _r11["evidence"].get("equity")
+print("Issue #11 OK: flattened Telkom-style line splits into statement rows")
+
+# issue #12: "Laba neto per saham dasar" matches; broken-glyph EPS token "2s,40" is rejected whole
+_r12 = server.parse_financials("PT X\nLaba neto per saham dasar 18,49 17,62\n")
+assert _r12["fields"]["eps"] == 18.49, _r12["fields"]
+_r12b = server.parse_financials("PT X\nDASAR 2s,40 18,49 17,62 BASIC EARNINGS PER SHARE\n")
+assert _r12b["fields"]["eps"] == 18.49, _r12b["fields"]
+print("Issue #12 OK: 'Laba neto per saham' matches and broken EPS tokens are rejected")
+
+# issue #13: grand-total "Jumlah Pendapatan" beats component rows; "Laba bersih per saham" matches EPS
+_r13 = server.parse_financials(
+    "PT Star Pacific\nLAPORAN LABA RUGI\n(Dalam jutaan Rupiah)\n31 Desember 2025 2024\n"
+    "Pendapatan Investasi* 830.700 51.400 Investment Income*\n"
+    "Pendapatan Sewa 16.600 20.600 Rental Income\n"
+    "Jumlah Pendapatan 847.300 72.000 Total Revenues\n"
+    "Laba bersih 855.385 800.000\nLaba bersih per saham 730,83 34,84\n")
+assert _r13["fields"]["revenue"] == 847300 * 1e6, _r13["evidence"].get("revenue")
+assert _r13["fields"]["eps"] == 730.83, _r13["fields"]
+print("Issue #13 OK: Jumlah Pendapatan total wins, Laba bersih per saham matches")
+
 # --- currency detection ---
 assert p["currency"]["code"] == "IDR" and p["currency"]["confidence"] == "high", p["currency"]
 assert p["currency"]["symbol"] == "Rp"
@@ -142,8 +204,8 @@ assert server.detect_period_months("Gaji bulanan dibayar setiap bulan\n") is Non
 assert server.detect_period_months("Untuk periode satu bulan yang berakhir 31 Agustus 2026\n") == 1
 assert server.detect_period_months("For the month ended August 31, 2026\n") == 1
 assert server.detect_period_months("LAPORAN POSISI KEUANGAN (NERACA) BULANAN\n") == 1
-assert server.VERSION == "1.0.0-alpha.15", server.VERSION
-assert "V1.0.0-alpha.15" in open("index.html").read()
+assert server.VERSION == "1.0.0-alpha.16", server.VERSION
+assert "V1.0.0-alpha.16" in open("index.html").read()
 
 # subtotal labels must skip component lines; prose EBITDA ignored; "Kas dan bank" label
 ps = server.parse_financials("Total Aset Lancar 100\nTotal Aset Tidak Lancar 150\nTOTAL ASET 250\nTotal liabilitas jangka pendek 40\nTotal liabilitas jangka panjang 50\nTOTAL LIABILITAS 90\nKas dan bank 777\namortisasi (EBITDA) dibagi bunga\n1\n")

@@ -8,6 +8,16 @@ MAJOR = breaking changes. Single source of truth: [`VERSION`](VERSION).
 
 ## [Unreleased]
 
+## [1.0.0-alpha.16] - 2026-12-14
+
+### Fixed
+- (#8) Scale detection let a `(dalam Miliar Rupiah)` note anywhere in the document outrank the statement's own explicit units declaration `(Disajikan dalam Rupiah, …)`, inflating every value by 10⁹ (CLEO revenue parsed as 2.8e21). Explicit full-unit declarations (`dalam Rupiah`/`expressed in Rupiah`/`in full amounts`, not followed by a scale word) now win — checked on the statement heading first, then over the opening pages — before the scaled-pattern fallback.
+- (#9) Parent-only supplementary schedules (`ENTITAS INDUK SAJA` / `INFORMASI TAMBAHAN`) tied with or beat the consolidated statement when the consolidated heading was too long to anchor a statement region, so consolidated totals came from the parent-only schedule (BBCA). Lines inside parent-only schedules now score −110 (a penalty, not a skip: the value is still returned when no consolidated schedule exists).
+- (#10) Footnote-marked and word-separated year headers (`2025 Notes 2024*)`, `2025/ 2024*)/ 2024/` with a restated Jan-1-2024 opening column) were not recognized, dropping the comparative column (BBRI). `*` markers are stripped before header matching, years are deduped keeping the first (comparative) occurrence, and any short word may separate caption years (`2025 dan 2024`, `2025 Notes 2024`).
+- (#11) Some PDFs extract each statement page as one flattened line, so prose mentions (`sebesar Rp144.713 miliar…`) won over the real statement totals (Telkom). Long lines (≥300 chars, ≥3 amount tokens) are split back into rows before parsing; labels of 2+ tokens after an amount start a new row. Single-word labels and space-grouped amounts (`210 000`) do not trigger a cut.
+- (#12) `Laba neto per saham` did not match the EPS pattern (only `Laba per saham` did), and a broken-glyph highlights token (`2s,40`) was split into fragments `2`/`40`, yielding EPS 2.0 (Sekar Laut). EPS pattern now allows optional `neto|bersih` and `dasar|dilusian`; EPS numbers are validated as whole whitespace tokens (broken tokens rejected entirely); the statement-region EPS line beats the highlights line by the existing region bonus.
+- (#13) `Laba bersih per saham` missed EPS for the same pattern reason, and revenue matched a component row (`Pendapatan Sewa`, fuzzy) instead of the grand total `Jumlah Pendapatan` (Star Pacific): net margin came out absurd (85,538%). `jumlah pendapatan` is now a revenue pattern and canonical label (+40 score), and component-word revenue labels (`sewa|investasi|bunga|dividen|…` without `jumlah`/`total`) score −70.
+
 ## [1.0.0-alpha.15] - 2026-12-14
 
 ### Fixed

@@ -8,7 +8,7 @@ except ImportError:  # ponytail: regex-only fallback; install via requirements.t
     _rf_process = None
 
 FIELDS = {
-    "revenue": r"(pendapatan\s+usaha\s+bersih|pendapatan\s+bersih|penjualan\s+bersih|total\s+pendapatan|pendapatan\s+usaha|total\s+(net\s+)?sales|net\s+sales|revenues?|total\s+revenue|\bsales\b)",
+    "revenue": r"(pendapatan\s+usaha\s+bersih|pendapatan\s+bersih|penjualan\s+bersih|jumlah\s+pendapatan|total\s+pendapatan|pendapatan\s+usaha|total\s+(net\s+)?sales|net\s+sales|revenues?|total\s+revenue|\bsales\b)",
     "gross_profit": r"(laba\s+kotor|gross\s+profit)",
     "operating_income": r"(laba\s+(?:\(\s*rugi\s*\)\s*)?(?:usaha|operasi|operasional)|operating\s+(income|profit))",
     "ebitda": r"\bebitda\b",
@@ -17,7 +17,7 @@ FIELDS = {
     "total_liabilities": r"(total\s+liabilitas(?!\s+(?:jangka|dan\s+ekuitas))|jumlah\s+liabilitas(?!\s+(?:jangka|dan\s+ekuitas))|total\s+liabilities(?!\s+(?:current|non[-\s]?current|and\s+equity)))",
     "equity": r"(total\s+ekuitas|total\s+equity|ekuitas\s+yang\s+dapat\s+diatribusikan|jumlah\s+ekuitas|shareholders?['’]?\s*equity|total\s+shareholders?['’]?\s*(?:equity|deficit))",
     "cash": r"(kas\s+dan\s+setara\s+kas|kas\s+dan\s+bank|cash\s+and\s+cash\s+equivalents|cash\s+on\s+hand\s+and\s+cash\s+in\s+banks?|\bkas\b)",
-    "eps": r"(laba\s+(bersih\s+)?per\s+saham\s+(dasar|dilusian)|laba\s+per\s+saham|earnings\s+per\s+share|net income per share|basic\s+eps|diluted\s+eps|\beps\b)",
+    "eps": r"(laba\s+(?:(?:neto|bersih)\s+)?per\s+saham(?:\s+(?:dasar|dilusian))?|laba\s+per\s+saham\s+(?:dasar|dilusian)|earnings\s+per\s+share|net\s+income\s+per\s+share|basic\s+eps|diluted\s+eps|\beps\b)",
     # hierarchy components (extracted for derivation, reported under "components")
     "current_assets": r"(total\s+aset\s+lancar|jumlah\s+aset\s+lancar|total\s+current\s+assets)",
     "noncurrent_assets": r"(total\s+aset\s+tidak\s+lancar|jumlah\s+aset\s+tidak\s+lancar|total\s+non[-\s]?current\s+assets)",
@@ -99,6 +99,16 @@ def first_value_in_line(line):
             continue
         return value
     return None
+def _eps_toks(line):
+    """Whole-token EPS numbers only. Broken-glyph tokens ("2s,40") make
+    NUM_RE yield junk fragments (2, 40); reject the whole token (issue #12)."""
+    out = []
+    for tok in line.split():
+        if re.fullmatch(r"\(?-?[\d][\d.,]*\)?%?", tok) and not re.fullmatch(r"\(?(?:19|20)\d\d\)?", tok):
+            v = parse_number(tok.rstrip("%"))
+            if v is not None:
+                out.append(v)
+    return out
 
 _MONTHS = {
     "januari": 1, "january": 1, "jan": 1, "februari": 2, "february": 2, "feb": 2,
@@ -221,6 +231,7 @@ CANONICAL = {
     "total_liabilities": {"total liabilitas", "jumlah liabilitas", "total liabilities"},
     "equity": {"total ekuitas", "jumlah ekuitas", "total equity", "total shareholders' equity", "total shareholders’ equity"},
     "cash": {"kas dan setara kas", "kas dan bank", "cash and cash equivalents", "cash on hand and cash in banks", "kas"},
+    "revenue": {"jumlah pendapatan", "total pendapatan", "total revenues", "total revenue"},
 }
 _PROSE_WORDS = ("merupakan", "menunjukkan", "adalah", "dibagi", "persentase", "sebesar", "represents", "defined as")
 
@@ -272,6 +283,7 @@ def _level(field, low):
     return "line_item"
 
 
+UNITS_RX = re.compile(r"(disajikan\s+dalam\s+rupiah(?!\s+(?:ribu|juta|miliar|triliun))|dinyatakan\s+dalam\s+rupiah(?!\s+(?:ribu|juta|miliar|triliun))|dalam\s+rupiah\s+penuh|expressed\s+in\s+(?:indonesian\s+)?rupiah(?!\s+(?:thousand|million|billion|trillion))|presented\s+in\s+(?:indonesian\s+)?rupiah(?!\s+(?:thousand|million|billion|trillion))|in\s+full\s+(?:rupiah|amounts?))", re.I)
 def detect_scale(text):
     # statement-header scale wins over prose mentions elsewhere (audit: "in trillions" prose vs table "in millions")
     lines = text.splitlines()
@@ -279,10 +291,14 @@ def detect_scale(text):
     for i, ln in enumerate(lines[:6000]):
         if any(rx.search(ln) for rx in head_rx):
             near = "\n".join(lines[i:i + 4]).lower()
+            if UNITS_RX.search(near):
+                return 1.0, "units"  # explicit full-unit declaration on the statement page (issue #8)
             for pattern, mult, name in SCALE_PATTERNS:
                 if re.search(pattern, near):
                     return mult, name
     low = text[:30000].lower()  # expanded from 8000 to cover full front matter
+    if UNITS_RX.search(low):
+        return 1.0, "units"
     for pattern, mult, name in SCALE_PATTERNS:
         if re.search(pattern, low):
             return mult, name
@@ -435,6 +451,54 @@ def _fuzzy_index(lines):
             _, f_score, pidx = m
             hits[(PHRASE_CHOICES[pidx][1], i)] = f_score
     return hits
+_AMT_TOK = re.compile(r"\(?-?\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?\)?$|\(?-?\d{6,}\)?$|[-—–]$")
+def _split_flattened(lines, pages):
+    """Some PDFs extract each statement page as ONE huge line (label+amounts
+    rows concatenated). Split before a 2+ token label run that follows an
+    amount, so rows become lines again (issue #11).
+    ponytail: single-word labels and space-grouped amounts ("210 000") do not
+    trigger a cut; add when a failing corpus PDF shows up."""
+    out, out_pages = [], []
+    for li, line in enumerate(lines):
+        page = pages[li] if pages and li < len(pages) else None
+        toks = line.split()
+        amt = [bool(_AMT_TOK.match(t)) for t in toks]
+        if len(line) <= 300 or sum(amt) < 3:
+            out.append(line); out_pages.append(page); continue
+        segs, cur, n_amt = [], [], 0
+        for i, tok in enumerate(toks):
+            if not amt[i] and n_amt >= 1:
+                j = i
+                while j < len(toks) and not amt[j]:
+                    j += 1
+                if j - i >= 2:  # next row's label (or section header) starts here
+                    segs.append(" ".join(cur)); cur, n_amt = [], 0
+            cur.append(tok)
+            if amt[i]:
+                n_amt += 1
+        if cur:
+            segs.append(" ".join(cur))
+        if len(segs) <= 1:
+            out.append(line); out_pages.append(page)
+        else:
+            out.extend(segs); out_pages.extend([page] * len(segs))
+    return out, (out_pages if pages else None)
+
+def _parent_only_lines(lines):
+    """Indexes inside parent-only / supplementary schedules (issue #9):
+    flag on at 'entitas induk saja'/'informasi tambahan' headings, off at the
+    next non-parent statement heading. Candidates there score -110."""
+    heads = [re.compile(pat, re.I) for _, pat in STATEMENT_HEADINGS]
+    parent_rx = re.compile(r"entitas induk saja|parent(?:[-\s]?entity)?\s+only|informasi tambahan|additional information", re.I)
+    out, on = set(), False
+    for i, line in enumerate(lines):
+        if parent_rx.search(line) and len(line) < 160:
+            on = True
+        elif on and len(line) < 160 and any(rx.search(line) for rx in heads):
+            on = False
+        if on:
+            out.add(i)
+    return out
 def parse_financials(text, line_pages=None):
     mult, scale_name = detect_scale(text)
     currency = detect_currency(text)
@@ -444,6 +508,8 @@ def parse_financials(text, line_pages=None):
     lines = text.splitlines()
     def _page(i):
         return line_pages[i] if line_pages and 0 <= i < len(line_pages) else None
+    lines, line_pages = _split_flattened(lines, line_pages)
+    parent_only_lines = _parent_only_lines(lines)
     years = sorted({int(y) for y in re.findall(r"\b(20\d\d)\b", text[:8000])}, reverse=True)[:5]
     period = detect_period(text, years)
     period["months"] = detect_period_months(text)
@@ -453,12 +519,14 @@ def parse_financials(text, line_pages=None):
         _ys = [int(y) for y in re.findall(r"\b(20\d\d)\b", _l)]
         if len(_ys) < 2:
             continue
-        if re.fullmatch(r"[\d\s]+", _l.strip()):  # pure year row, any padding width (Toyota 310ch)
-            year_header[_i] = _ys
-        elif len(_l) < 160 and re.search(r"\b(?:19|20)\d\d(?:(?:[\s,/&]+|[\s,]*\b(?:and|dan)\b[\s,]*)(?:19|20)\d\d)+\b", _l):  # word-joined captions "2025 dan 2024"/"2025 and 2024"/"2025/2024" (issue #7)
-            _rest = re.sub(r"\b(?:19|20)\d\d\b", " ", _l)
+        _norm = _l.replace("*", "")  # footnote markers stripped: "2024*)" (issue #10)
+        _yd = list(dict.fromkeys(_ys))  # restated opening column repeats a year; first occurrence is the comparative
+        if re.fullmatch(r"[\d\s/&()]+", _norm.strip()):  # pure year row "2025/ 2024)/ 2024/" (issue #10)
+            year_header[_i] = _yd
+        elif len(_l) < 160 and re.search(r"\b(?:19|20)\d\d(?:(?:[\s,/&]+|[\s,]*[A-Za-z]{1,15}[\s,]*)(?:19|20)\d\d)+\b", _norm):  # caption separators incl. short words: "2025 Notes 2024", "2025 dan 2024" (issues #7, #10)
+            _rest = re.sub(r"\b(?:19|20)\d\d\b", " ", _norm)
             if not re.search(r"\d{3,}|[.,]\d{3}|\d\s\d{3}", _rest):
-                year_header[_i] = _ys
+                year_header[_i] = _yd
     def _hdr_at(eff_idx):
         for _j in range(eff_idx, max(-1, eff_idx - 31), -1):
             if _j in year_header:
@@ -524,7 +592,7 @@ def parse_financials(text, line_pages=None):
                 else:
                     value = amounts[0]
             else:
-                toks = [parse_number(m.group()) for m in NUM_RE.finditer(line) if not re.fullmatch(r"(19|20)\d\d", m.group().strip("()"))]
+                toks = _eps_toks(line) if field == "eps" else [parse_number(m.group()) for m in NUM_RE.finditer(line) if not re.fullmatch(r"(19|20)\d\d", m.group().strip("()"))]
                 if field == "eps" and col_years and period["year"] in col_years and col_years.index(period["year"]) < len(toks):
                     value = toks[col_years.index(period["year"])]
                     col_year = period["year"]
@@ -541,8 +609,8 @@ def parse_financials(text, line_pages=None):
                     if len(toks) == len(hdr):
                         col_values = {y: t for y, t in zip(hdr, toks) if t is not None}
                 else:
-                    value = first_value_in_line(line)
-                    if value is None and idx + 1 < len(lines) and field != "ebitda":
+                    value = (_eps_toks(line) or [None])[0] if field == "eps" else first_value_in_line(line)
+                    if value is None and idx + 1 < len(lines) and field not in ("ebitda", "eps"):
                         value = first_value_in_line(lines[idx + 1])
                         if "%" in lines[idx + 1]:
                             pct_src = True
@@ -581,6 +649,10 @@ def parse_financials(text, line_pages=None):
                 score -= 40  # prose sentence; statement labels are short (NVDA H20, BCA MD&A)
             if field == "cash" and value < 0:
                 score -= 70  # cash balance cannot be negative; fragments skip this
+            if idx in parent_only_lines or eff_idx in parent_only_lines:
+                score -= 110  # supplementary parent-only schedule loses to consolidated (issue #9)
+            if field == "revenue" and not re.match(r"(jumlah|total)\b", label) and re.search(r"\b(sewa|investasi|bunga|dividen|rental|investment|interest|dividends?)\b", label):
+                score -= 70  # component row (Pendapatan Sewa/Investasi); grand total wins (issue #13)
             if best is None or score > best[0]:
                 best = (score, value, line, {"level": _level(field, low), "table": region, "column_year": col_year, "page": _page(eff_idx), "score": score, "match": "fuzzy" if fuzzy_only else "fragment" if (_frag_hit and not rx.search(line)) else "regex"}, prior, col_values)
         if best is not None:
@@ -605,7 +677,7 @@ def parse_financials(text, line_pages=None):
                 _hit = None
                 for _c in range(_i, min(_i + 5, len(lines))):
                     if re.search(r"\b" + _want + r"\b", lines[_c], re.I):
-                        _toks = [parse_number(_m.group()) for _m in NUM_RE.finditer(lines[_c]) if not re.fullmatch(r"(19|20)\d\d", _m.group().strip("()"))]
+                        _toks = _eps_toks(lines[_c])
                         if _toks:
                             _hit = _toks[0]
                             break

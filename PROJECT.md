@@ -8,7 +8,7 @@ locally, deterministically, without inventing numbers.
 
 ## Status
 
-Current version **V1.0.0-alpha.15** (see [CHANGELOG.md](CHANGELOG.md)). Runs on
+Current version **V1.0.0-alpha.16** (see [CHANGELOG.md](CHANGELOG.md)). Runs on
 Termux (`PORT=3000 python3 server.py`, http://localhost:3000/).
 Self-check: `python3 test_server.py` → `ALL CHECKS PASS`.
 Post-cleanup state (2026-12-14): local PDFs removed (`corpus/*.pdf`,
@@ -81,6 +81,7 @@ still passes (real-PDF/corpus checks skip when fixtures absent).
 **1.0.0-alpha.13** — Fix #1: README opening paragraph still advertised V1.0.0-alpha.11 (missed in the alpha.12 bump); corrected, all version displays unified on alpha.13. `test_server.py` ALL CHECKS PASS.
 **1.0.0-alpha.14** — GitHub issues #2/#4/#5/#6 fixed: per-period field export (`periods`), archive full-hash dedupe on name collision, true page count preserved through OCR with `ocr_pages`, EPS space-separated columns no longer merged. `test_server.py` ALL CHECKS PASS.
 **1.0.0-alpha.15** — Fix #7: period captions joining years with a word (`2025 dan 2024`, `2025 and 2024`, `2025/2024`, `2025 & 2024`) now recognized as column headers; prior column no longer dropped and space-grouped amounts no longer merged across columns. `test_server.py` ALL CHECKS PASS.
+**1.0.0-alpha.16** — Fixes #8–#13 from real annual reports: explicit "(dalam Rupiah)" units declarations win over scale notes elsewhere; parent-only supplementary schedules no longer override consolidated totals; footnote-marked/word-separated year headers (`2025 Notes 2024*)`, restated opening columns) keep the comparative column; flattened single-line statements split back into rows; `Laba neto/bersih per saham` matches and broken-glyph EPS tokens (`2s,40`) are rejected whole; grand-total `Jumlah Pendapatan` beats `Pendapatan Sewa/Investasi` component rows. `test_server.py` ALL CHECKS PASS.
 
 - [x] **0.4.0** — Dataset variety tuning (BCA/NVDA/Toyota/Nestle/Mandiri IR): layout preference, space-grouped amounts, CHF, scoring bonuses, bare-Sales, scale-by-frequency, period override. Golden set 6/6 PASS.
 - [x] **0.5.0** — Upload archive for training corpus: validated PDFs stored in `uploads/` renamed `{company}_{year}_{currency}_{ts}_{sha12}.pdf` + sidecar JSON; object-tree active-content rejection, optional ClamAV, sha256 dedupe. Rejected files never stored.
