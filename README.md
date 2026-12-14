@@ -4,7 +4,7 @@ Upload a stock financial report (PDF) and get extracted financials, ratios, and
 the reporting currency — processed locally by deterministic NLP, with an
 optional LLM summary.
 
-Current version: **V1.0.0-alpha.13** (see [CHANGELOG.md](CHANGELOG.md)). Versioning
+Current version: **V1.0.0-alpha.14** (see [CHANGELOG.md](CHANGELOG.md)). Versioning
 follows [Semantic Versioning](https://semver.org/): see
 [Versioning](#versioning).
 
@@ -32,11 +32,11 @@ python3 test_server.py   # unit + HTTP end-to-end self-check, expects ALL CHECKS
 | Endpoint | Description |
 |---|---|
 | `GET /` | Upload page (`index.html`) |
-| `GET /api/health` | `{"ok": true, "version": "V1.0.0-alpha.13", "llm": <bool>}` |
+| `GET /api/health` | `{"ok": true, "version": "V1.0.0-alpha.14", "llm": <bool>}` |
 | `POST /api/upload` | Multipart field `pdf` → JSON result (below) |
 
 `POST /api/upload` returns extracted fields, evidence lines, ratios,
-`scale`, `currency` + `field_currency`, a summary, and a text excerpt:
+`scale`, `currency` + `field_currency`, per-period `periods`, a summary, and a text excerpt (`ocr_pages` present when OCR ran):
 
 ```json
 {

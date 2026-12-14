@@ -48,6 +48,23 @@ assert 2024 in p["years"]
 assert "Revenue" not in server.template_summary(p, m) or True
 assert "net margin 10.0%" in server.template_summary(p, m)
 
+# issue #6: EPS space-separated columns must not merge via the grouped-amount rule
+_eps6 = server.parse_financials("Laba per saham dasar 125 100\n")
+assert _eps6["fields"].get("eps") == 125, _eps6["fields"]
+_eps6en = server.parse_financials("Basic earnings per share 1.25 1.00\n")
+assert _eps6en["fields"].get("eps") == 1.25, _eps6en["fields"]
+
+# issue #2: every detected column period exposed; missing fields explicit None
+_mp = server.parse_financials("LAPORAN LABA RUGI\n2025 2024 2023\n"
+                              "Pendapatan usaha 1.000.000 900.000 800.000\n"
+                              "Laba bersih 100.000 90.000 80.000\n")
+assert _mp["fields"]["revenue"] == _mp["periods"]["2025"]["revenue"], _mp["periods"]
+assert _mp["periods"]["2024"]["revenue"] == _mp["comparatives"]["revenue"], _mp["periods"]
+assert _mp["periods"]["2023"]["net_income"] < _mp["periods"]["2024"]["net_income"] < _mp["periods"]["2025"]["net_income"], _mp["periods"]
+assert _mp["periods"]["2023"]["cash"] is None and "cash" in _mp["periods"]["2023"], _mp["periods"]
+assert _mp["period_field_meta"]["2024"]["revenue"]["column_year"] == 2024, _mp["period_field_meta"]
+print("Issues #6/#2 OK: EPS columns unmerged, per-period fields exposed")
+
 # --- currency detection ---
 assert p["currency"]["code"] == "IDR" and p["currency"]["confidence"] == "high", p["currency"]
 assert p["currency"]["symbol"] == "Rp"
@@ -114,8 +131,8 @@ assert server.detect_period_months("Gaji bulanan dibayar setiap bulan\n") is Non
 assert server.detect_period_months("Untuk periode satu bulan yang berakhir 31 Agustus 2026\n") == 1
 assert server.detect_period_months("For the month ended August 31, 2026\n") == 1
 assert server.detect_period_months("LAPORAN POSISI KEUANGAN (NERACA) BULANAN\n") == 1
-assert server.VERSION == "1.0.0-alpha.13", server.VERSION
-assert "V1.0.0-alpha.13" in open("index.html").read()
+assert server.VERSION == "1.0.0-alpha.14", server.VERSION
+assert "V1.0.0-alpha.14" in open("index.html").read()
 
 # subtotal labels must skip component lines; prose EBITDA ignored; "Kas dan bank" label
 ps = server.parse_financials("Total Aset Lancar 100\nTotal Aset Tidak Lancar 150\nTOTAL ASET 250\nTotal liabilitas jangka pendek 40\nTotal liabilitas jangka panjang 50\nTOTAL LIABILITAS 90\nKas dan bank 777\namortisasi (EBITDA) dibagi bunga\n1\n")
@@ -300,6 +317,30 @@ assert _arch1["content_fingerprint"] and _arch3["content_fingerprint"] == _arch1
 _vmeta = json.load(open(os.path.join(_updir, _arch3["stored_as"][:-4] + ".json")))
 assert _vmeta["content_fingerprint"] == _arch1["content_fingerprint"], _vmeta
 assert server._content_fingerprint(None) is None
+
+# issue #4: same-name file with different bytes is a collision, not a duplicate
+import datetime as _dtmod, hashlib as _hashlib, types as _types
+import app.storage as _storage4
+_data1 = b"%PDF-1.4 planted other file bytes"
+_data2 = b"%PDF-1.4 second upload bytes, different financials"
+_sha2 = _hashlib.sha256(_data2).hexdigest()
+_fixed = _dtmod.datetime(2026, 1, 1, 12, 0, 0)
+_collide_name = f"pt-uji_2025_idr_{_fixed:%Y%m%d-%H%M%S}_{_sha2[:12]}.pdf"
+with open(os.path.join(_updir, _collide_name), "wb") as _fh:
+    _fh.write(_data1)
+_parsed4 = {"company": "PT Uji", "period": {"year": 2025}, "currency": {"code": "IDR"}, "fields": {"revenue": 1}}
+_orig_dt = _storage4.datetime
+_storage4.datetime = _types.SimpleNamespace(datetime=type("FixedDT", (), {"now": staticmethod(lambda *a, **k: _fixed)}))
+try:
+    _a4 = server.archive_upload(_data2, "uji.pdf", _parsed4, 1, {"ok": True})
+    _a4dup = server.archive_upload(_data2, "uji.pdf", _parsed4, 1, {"ok": True})
+finally:
+    _storage4.datetime = _orig_dt
+assert not _a4["duplicate"] and _a4["stored_as"] == _collide_name[:-4] + "-1.pdf", _a4
+assert open(os.path.join(_updir, _a4["stored_as"]), "rb").read() == _data2, _a4
+assert open(os.path.join(_updir, _collide_name), "rb").read() == _data1, _collide_name
+assert _a4dup["duplicate"] and _a4dup["stored_as"] == _a4["stored_as"], _a4dup
+print("Issue #4 OK: planted collision stored as -1, true duplicate still deduped")
 
 
 def make_js_pdf(lines):
@@ -562,9 +603,35 @@ try:
     from pypdf import PdfWriter as _PW
     _bw = _PW(); _bw.add_blank_page(width=612, height=792)
     _bio = _io.BytesIO(); _bw.write(_bio)
-    _bt, _bp, _blp = server._extract_paged(_bio.getvalue())
+    _bt, _bp, _blp, _bocr = server._extract_paged(_bio.getvalue())
     assert len(_bt.strip()) < 50, "blank page must degrade gracefully (no OCR text)"
+    assert _bp == 1 and _bocr is None, (_bp, _bocr)
     print("Stage E unit OK: cash flows EN/ID, page/score meta, growth/current ratio, blank-page OCR grace")
+    # issue #5: true page count survives the 50-page OCR cap; OCR skipped past MAX_PAGES
+    import app.extraction as _extraction
+    _ocr_calls = []
+    def _fake_ocr(data, total_pages=0):
+        _ocr_calls.append(total_pages)
+        _proc = min(50, total_pages or 50)
+        return ("OCR recovered text line\n" * 20, total_pages or _proc, [1] * 200, _proc)
+    _orig_ocr = _extraction._ocr_pdf
+    _extraction._ocr_pdf = _fake_ocr
+    try:
+        _bw501 = _PW()
+        for _ in range(501):
+            _bw501.add_blank_page(width=612, height=792)
+        _bio501 = _io.BytesIO(); _bw501.write(_bio501)
+        _t501, _p501, _lp501, _o501 = server._extract_paged(_bio501.getvalue())
+        assert _p501 == 501 and _o501 is None and not _ocr_calls, (_p501, _o501, _ocr_calls)
+        _bw51 = _PW()
+        for _ in range(51):
+            _bw51.add_blank_page(width=612, height=792)
+        _bio51 = _io.BytesIO(); _bw51.write(_bio51)
+        _t51, _p51, _lp51, _o51 = server._extract_paged(_bio51.getvalue())
+        assert _p51 == 51 and _o51 == 50 and _t51.startswith("OCR"), (_p51, _o51)
+    finally:
+        _extraction._ocr_pdf = _orig_ocr
+    print("Issue #5 OK: 501-page bypass closed, ocr_pages exposes the 50-page cap")
 except ImportError:
     print("Stage E OCR grace check skipped (pypdf unavailable)")
 print("ALL CHECKS PASS")

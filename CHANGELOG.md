@@ -8,6 +8,16 @@ MAJOR = breaking changes. Single source of truth: [`VERSION`](VERSION).
 
 ## [Unreleased]
 
+## [1.0.0-alpha.14] - 2026-12-14
+
+### Fixed
+- (#6) EPS extraction merged space-separated current/prior columns (e.g. `125 100` → 125100) through the grouped-amount rule; EPS now reads the decimal-token path and picks its period column.
+- (#4) Archive dedupe trusted the 12-character SHA-256 filename prefix: a same-name file with different bytes was reported as a duplicate, associating the upload with the wrong PDF. Archive now verifies the full SHA-256 before claiming a duplicate and stores collisions under a `-1`-suffixed name.
+- (#5) The OCR fallback replaced the true page count with the 50-page OCR cap, letting scanned PDFs over 500 pages bypass the limit. Page count now stays the document total (pypdf count / pdftotext form-feed count — previously 0 on the layout fallback), OCR is skipped past the limit, and `ocr_pages` exposes how many pages were actually processed.
+
+### Added
+- (#2) `POST /api/upload` now returns `periods` (field values keyed by every detected column year, missing fields explicit `null`) and `period_field_meta`. Top-level `fields`/`comparatives` unchanged (backward compatible).
+
 ## [1.0.0-alpha.13] - 2026-12-14
 
 ### Fixed

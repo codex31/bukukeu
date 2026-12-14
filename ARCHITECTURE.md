@@ -63,9 +63,9 @@ currencies (`S$`, `A$`, `HK$`) are matched before USD with lookbehinds so
 `GET /` → `index.html`; `GET /api/health` → `{ok, version, llm}`;
 `POST /api/upload` (multipart `pdf`) → `{filename, pages, chars, company,
 years, scale, currency, field_currency, fields, evidence, period,
-field_meta, components, comparatives, metrics, summary, summary_source,
+field_meta, components, comparatives, periods, period_field_meta, metrics, summary, summary_source,
 stored_as, sha256, duplicate, content_fingerprint, scan, excerpt}`
-(`archive_error`/`llm_error` when applicable). `GET /api/files/<stored_as>`
+(`archive_error`/`llm_error` when applicable; `ocr_pages` when OCR ran). `GET /api/files/<stored_as>`
 serves an archived PDF (report viewer); `DELETE /api/files/<stored_as>`
 removes PDF + sidecar JSON. Errors: `400` non-PDF/missing field/invalid
 Content-Length, `413` >25MB, `422` validation/scan failure, no extractable

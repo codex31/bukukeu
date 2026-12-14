@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from .config import MAX_PAGES
 
 
 def _join_pages(pages_text):
@@ -16,7 +17,7 @@ def _join_pages(pages_text):
     return "\n".join(lines), line_pages
 
 
-def _ocr_pdf(data):
+def _ocr_pdf(data, total_pages=0):
     # ponytail: ENG-only, 200dpi, first 50 pages — scanned statements are usually short.
     # Upgrade: per-page language detection, higher DPI for small print.
     if not (shutil.which("pdftoppm") and shutil.which("tesseract")):
@@ -42,7 +43,7 @@ def _ocr_pdf(data):
     if not _pages or len("\n".join(_pages).strip()) < 50:
         return None
     _text, _lp = _join_pages(_pages)
-    return _text, len(_pages), _lp
+    return _text, total_pages or len(_pages), _lp, len(_pages)
 
 
 def _extract_paged(data):
@@ -56,14 +57,18 @@ def _extract_paged(data):
         _parts = layout.split("\f")
         if _parts and not _parts[-1].strip():
             _parts.pop()
-        return _join_pages(_parts)
+        _jt, _jlp = _join_pages(_parts)
+        return _jt, _jlp, len(_parts)
 
     def _done(text, pages, line_pages):
-        if len(text.strip()) < 50:
-            _ocr = _ocr_pdf(data)
+        if len(text.strip()) < 50 and (not pages or pages <= MAX_PAGES):
+            # ponytail: OCR skipped past MAX_PAGES (issue #5) — routes rejects on the
+            # true page count; no point spending up to 180s OCRing a rejected file.
+            _ocr = _ocr_pdf(data, pages)
             if _ocr:
-                return _ocr
-        return text, pages, line_pages
+                _otext, _opages, _olp, _proc = _ocr
+                return _otext, _opages, _olp, _proc
+        return text, pages, line_pages, None
 
     try:
         from pypdf import PdfReader
@@ -74,8 +79,8 @@ def _extract_paged(data):
         layout = _pdftotext()
         if layout is None:
             raise ValueError("Could not read PDF (corrupt or unsupported?)")
-        _t, _lp = _layout_pages(layout)
-        return _done(_t, 0, _lp)
+        _t, _lp, _lcount = _layout_pages(layout)
+        return _done(_t, _lcount, _lp)
     # ponytail: pypdf splits label/amount columns into blocks on some bank PDFs (Mandiri IR);
     # symptom = long runs of amounts-only lines -> prefer -layout pairing. Upgrade: layout-aware table parse.
     _amt_only = re.compile(r"^[\d.(),\-–—\s/]+$")
@@ -89,11 +94,11 @@ def _extract_paged(data):
     if _best >= 12:
         layout = _pdftotext()
         if layout and len(layout) > len(text) * 0.5:
-            _t, _lp = _layout_pages(layout)
+            _t, _lp, _lcount = _layout_pages(layout)
             return _done(_t, len(pages), _lp)
     return _done(text, len(pages), line_pages)
 
 
 def extract_pdf_text(data):
-    text, pages, _lp = _extract_paged(data)
+    text, pages, _lp, _ocr_pages = _extract_paged(data)
     return text, pages

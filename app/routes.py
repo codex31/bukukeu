@@ -54,7 +54,7 @@ def upload():
                     "content_fingerprint": None, "archive_error": "storage unavailable"}
 
     try:
-        text, pages, line_pages = _extract_paged(data)
+        text, pages, line_pages, ocr_pages = _extract_paged(data)
     except Exception as e:
         print(f"extract failed: {e}", flush=True)
         return jsonify(error="Could not extract text from this PDF"), 422
@@ -68,6 +68,7 @@ def upload():
                        filename=os.path.basename(filename), pages=pages, stored_as=arch["stored_as"],
                        sha256=arch["sha256"], duplicate=arch["duplicate"],
                        content_fingerprint=arch.get("content_fingerprint"), scan=verdict["scan"],
+                       **({"ocr_pages": ocr_pages} if ocr_pages is not None else {}),
                        **({"archive_error": arch["archive_error"]} if "archive_error" in arch else {})), 422
     try:
         parsed = parse_financials(text, line_pages)
@@ -105,6 +106,8 @@ def upload():
         "field_meta": parsed["field_meta"],
         "components": parsed["components"],
         "comparatives": parsed["comparatives"],
+        "periods": parsed["periods"],
+        "period_field_meta": parsed["period_field_meta"],
         "metrics": metrics,
         "summary": summary,
         "summary_source": source,
@@ -113,6 +116,7 @@ def upload():
         "duplicate": arch["duplicate"],
         "content_fingerprint": arch.get("content_fingerprint"),
         "scan": verdict["scan"],
+        **({"ocr_pages": ocr_pages} if ocr_pages is not None else {}),
         **({"archive_error": arch["archive_error"]} if "archive_error" in arch else {}),
         **({"llm_error": llm_error} if llm_error else {}),
         "excerpt": text[:4000],

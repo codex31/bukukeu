@@ -440,6 +440,7 @@ def parse_financials(text, line_pages=None):
     currency = detect_currency(text)
     fields, evidence, field_currency, field_meta = {}, {}, {}, {}
     priors = {}  # prior-column (comparative) values for point-in-time fields
+    period_fields, period_meta = {}, {}  # year -> {field: value}/meta from aligned multi-period columns (issue #2)
     lines = text.splitlines()
     def _page(i):
         return line_pages[i] if line_pages and 0 <= i < len(line_pages) else None
@@ -480,7 +481,9 @@ def parse_financials(text, line_pages=None):
             region = region_of[idx]
             col_years = columns.get(region) if region else None
             _hx = _hdr_at(idx) if not col_years else None
-            amounts = amounts_in_line(line, len(col_years) if col_years else (len(_hx) if _hx else None))
+            # ponytail: EPS is a per-share decimal — the grouped-amount rule merges
+            # space-separated columns ("125 100" -> 125100, issue #6); toks path picks the column.
+            amounts = [] if field == "eps" else amounts_in_line(line, len(col_years) if col_years else (len(_hx) if _hx else None))
             eff_idx = idx
             if not amounts and field not in ("ebitda", "eps"):  # label split from amounts (Toyota/Nestlé wrapped labels); EPS is decimal-only
                 for _k in range(1, 4):
@@ -493,7 +496,7 @@ def parse_financials(text, line_pages=None):
                             amounts, eff_idx = amounts_in_line(lines[idx - _k]), idx - _k
                             break
             hdr = _hdr_at(eff_idx) if not col_years else None
-            value, col_year, prior = None, None, None
+            value, col_year, prior, col_values = None, None, None, None
             pct_src = False
             if amounts:
                 if col_years and period["year"] in col_years and col_years.index(period["year"]) < len(amounts):
@@ -503,6 +506,7 @@ def parse_financials(text, line_pages=None):
                     if others:
                         prev = period["year"] - 1
                         prior = amounts[col_years.index(prev)] if prev in col_years and col_years.index(prev) < len(amounts) else amounts[others[0]]
+                    col_values = {y: amounts[i] for i, y in enumerate(col_years) if i < len(amounts) and amounts[i] is not None}
                 elif hdr and period["year"] in hdr and hdr.index(period["year"]) < len(amounts):
                     ci = hdr.index(period["year"])
                     value, col_year = amounts[ci], period["year"]
@@ -510,20 +514,32 @@ def parse_financials(text, line_pages=None):
                         prior = amounts[ci - 1]
                     elif len(amounts) > 1 and len(hdr) > 1 and hdr[1] == period["year"] - 1:
                         prior = amounts[1]  # descending year columns (current first): prior is next column
+                    col_values = {y: amounts[i] for i, y in enumerate(hdr) if i < len(amounts) and amounts[i] is not None}
                 elif hdr and len(hdr) >= 4 and len(amounts) >= len(hdr):
                     value, prior = amounts[-1], amounts[-2]
+                    if len(amounts) == len(hdr):
+                        col_values = {y: a for y, a in zip(hdr, amounts) if a is not None}
                 elif len(amounts) >= 4:  # multi-year highlight table, no year header captured
                     value, prior = amounts[-1], amounts[-2]
                 else:
                     value = amounts[0]
             else:
                 toks = [parse_number(m.group()) for m in NUM_RE.finditer(line) if not re.fullmatch(r"(19|20)\d\d", m.group().strip("()"))]
-                if hdr and period["year"] in hdr and len(toks) >= len(hdr):
+                if field == "eps" and col_years and period["year"] in col_years and col_years.index(period["year"]) < len(toks):
+                    value = toks[col_years.index(period["year"])]
+                    col_year = period["year"]
+                    if len(toks) == len(col_years):
+                        col_values = {y: t for y, t in zip(col_years, toks) if t is not None}
+                elif hdr and period["year"] in hdr and len(toks) >= len(hdr):
                     value = toks[hdr.index(period["year"])]
                     col_year = period["year"]
+                    if len(toks) == len(hdr):
+                        col_values = {y: t for y, t in zip(hdr, toks) if t is not None}
                 elif hdr and len(hdr) >= 4 and len(toks) >= len(hdr):
                     value = toks[-1]
                     col_year = period["year"]
+                    if len(toks) == len(hdr):
+                        col_values = {y: t for y, t in zip(hdr, toks) if t is not None}
                 else:
                     value = first_value_in_line(line)
                     if value is None and idx + 1 < len(lines) and field != "ebitda":
@@ -566,13 +582,17 @@ def parse_financials(text, line_pages=None):
             if field == "cash" and value < 0:
                 score -= 70  # cash balance cannot be negative; fragments skip this
             if best is None or score > best[0]:
-                best = (score, value, line, {"level": _level(field, low), "table": region, "column_year": col_year, "page": _page(eff_idx), "score": score, "match": "fuzzy" if fuzzy_only else "fragment" if (_frag_hit and not rx.search(line)) else "regex"}, prior)
+                best = (score, value, line, {"level": _level(field, low), "table": region, "column_year": col_year, "page": _page(eff_idx), "score": score, "match": "fuzzy" if fuzzy_only else "fragment" if (_frag_hit and not rx.search(line)) else "regex"}, prior, col_values)
         if best is not None:
-            _, value, line, meta, prior = best
+            _, value, line, meta, prior, col_values = best
             fields[field] = value if field == "eps" else value * mult
             if prior is not None and field != "eps":
                 priors[field] = prior * mult
             evidence[field] = line.strip()[:200]
+            if col_values:
+                for _y, _v in col_values.items():
+                    period_fields.setdefault(_y, {})[field] = _v if field == "eps" else _v * mult
+                    period_meta.setdefault(_y, {})[field] = {**meta, "column_year": _y}
             field_meta[field] = meta
             line_currency = currency_in_line(line)
             if line_currency:
@@ -671,8 +691,26 @@ def parse_financials(text, line_pages=None):
     m = re.search(r"\b(PT\s+[A-Z][A-Za-z0-9&.\- ()]{2,60}?)(?:\bTbk\b|\n|$)", text[:8000])
     if m:
         company = re.sub(r"\s+", " ", m.group(1)).strip()
+    # Issue #2: period-keyed view of every detected column year. Current year
+    # overlays final fields+components (incl. derivations); other years carry
+    # direct column values plus derived parent sums. Missing = explicit None.
+    # ponytail: no equity+nci / EBITDA derivation for prior years; explicit None instead.
+    _years_out = sorted({y for y in (*period_fields, period["year"]) if y is not None}, reverse=True)
+    periods_out, period_meta_out = {}, {}
+    for _y in _years_out:
+        _pf = dict(period_fields.get(_y, {}))
+        if _y == period["year"]:
+            _pf.update({**fields, **components})
+        for _parent, _a, _b in (("total_assets", "current_assets", "noncurrent_assets"),
+                                ("total_liabilities", "current_liabilities", "noncurrent_liabilities")):
+            if _parent not in _pf and _a in _pf and _b in _pf:
+                _pf[_parent] = _pf[_a] + _pf[_b]
+        periods_out[str(_y)] = {f: _pf.get(f) for f in FIELDS}
+        if _y in period_meta or _y == period["year"]:
+            period_meta_out[str(_y)] = {**period_meta.get(_y, {}), **(field_meta if _y == period["year"] else {})}
     return {"fields": fields, "evidence": evidence, "scale": scale_name,
             "currency": currency, "field_currency": field_currency,
             "years": years, "company": company, "period": period,
             "field_meta": field_meta, "components": components,
+            "periods": periods_out, "period_field_meta": period_meta_out,
             "comparatives": {k: priors[k] for k in ("total_assets", "total_liabilities", "equity", "revenue", "net_income", "gross_profit", "operating_income", "cash", "operating_cash_flow", "investing_cash_flow", "financing_cash_flow") if k in priors}}

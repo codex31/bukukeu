@@ -124,13 +124,23 @@ def _content_fingerprint(parsed):
     }
     return hashlib.sha256(json.dumps(canon, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
+def _file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def archive_upload(data, filename, parsed, pages, verdict):
     """Store validated PDF under a content-derived name + sidecar metadata JSON. Dedupes by sha256."""
     sha = hashlib.sha256(data).hexdigest()
     fp = _content_fingerprint(parsed)
     folder = _upload_dir()
     os.makedirs(folder, exist_ok=True)
-    existing = next((n for n in os.listdir(folder) if n.endswith(f"_{sha[:12]}.pdf")), None)
+    existing = next((n for n in os.listdir(folder)
+                     if n.endswith(f"_{sha[:12]}.pdf")
+                     and _file_sha256(os.path.join(folder, n)) == sha), None)
     if existing:
         return {"stored_as": existing, "sha256": sha, "duplicate": True, "content_fingerprint": fp}
     parsed = parsed or {}
@@ -140,11 +150,21 @@ def archive_upload(data, filename, parsed, pages, verdict):
     ccy = ((parsed.get("currency") or {}).get("code") or "na").lower()
     now = datetime.datetime.now()
     stored_as = f"{_slug(stem_src)}_{year}_{ccy}_{now:%Y%m%d-%H%M%S}_{sha[:12]}.pdf"
-    try:
-        with open(os.path.join(folder, stored_as), "xb") as fh:
-            fh.write(data)
-    except FileExistsError:
-        return {"stored_as": stored_as, "sha256": sha, "duplicate": True, "content_fingerprint": fp}
+    attempt = stored_as
+    _n = 0
+    while True:
+        try:
+            with open(os.path.join(folder, attempt), "xb") as fh:
+                fh.write(data)
+            break
+        except FileExistsError:
+            # Name embeds only sha[:12]: a same-name file with different bytes is a
+            # prefix collision (issue #4), not a duplicate — verify full hash first.
+            if _file_sha256(os.path.join(folder, attempt)) == sha:
+                return {"stored_as": attempt, "sha256": sha, "duplicate": True, "content_fingerprint": fp}
+            _n += 1
+            attempt = f"{stored_as[:-4]}-{_n}.pdf"
+    stored_as = attempt
     meta = {
         "original_filename": os.path.basename(filename or ""),
         "stored_as": stored_as,
