@@ -65,6 +65,17 @@ assert _mp["periods"]["2023"]["cash"] is None and "cash" in _mp["periods"]["2023
 assert _mp["period_field_meta"]["2024"]["revenue"]["column_year"] == 2024, _mp["period_field_meta"]
 print("Issues #6/#2 OK: EPS columns unmerged, per-period fields exposed")
 
+# issue #7: word-joined period captions are headers too ("2025 dan 2024", slash, &)
+for _cap in ("31 Desember 2025 dan 2024", "Untuk tahun yang berakhir 31 Desember 2025 dan 2024",
+             "December 31, 2025 and 2024", "December 31, 2025, 2024", "31 Desember 2025/2024", "2025 & 2024"):
+    _r7 = server.parse_financials("PT Contoh Tbk\n" + _cap + "\n(Dalam jutaan rupiah)\n"
+                                  "Pendapatan usaha 1.000.000 900.000\n"
+                                  "Laba bersih 210 000 180 000\nTotal aset 5.000.000 4.500.000\n")
+    assert _r7["fields"]["net_income"] == 210_000 * 1e6, (_cap, _r7["fields"])
+    assert _r7["comparatives"]["net_income"] == 180_000 * 1e6, (_cap, _r7["comparatives"])
+    assert set(_r7["periods"]) == {"2025", "2024"}, (_cap, _r7["periods"])
+print("Issue #7 OK: word-joined captions keep prior column, space-grouped amounts de-merge")
+
 # --- currency detection ---
 assert p["currency"]["code"] == "IDR" and p["currency"]["confidence"] == "high", p["currency"]
 assert p["currency"]["symbol"] == "Rp"
@@ -131,8 +142,8 @@ assert server.detect_period_months("Gaji bulanan dibayar setiap bulan\n") is Non
 assert server.detect_period_months("Untuk periode satu bulan yang berakhir 31 Agustus 2026\n") == 1
 assert server.detect_period_months("For the month ended August 31, 2026\n") == 1
 assert server.detect_period_months("LAPORAN POSISI KEUANGAN (NERACA) BULANAN\n") == 1
-assert server.VERSION == "1.0.0-alpha.14", server.VERSION
-assert "V1.0.0-alpha.14" in open("index.html").read()
+assert server.VERSION == "1.0.0-alpha.15", server.VERSION
+assert "V1.0.0-alpha.15" in open("index.html").read()
 
 # subtotal labels must skip component lines; prose EBITDA ignored; "Kas dan bank" label
 ps = server.parse_financials("Total Aset Lancar 100\nTotal Aset Tidak Lancar 150\nTOTAL ASET 250\nTotal liabilitas jangka pendek 40\nTotal liabilitas jangka panjang 50\nTOTAL LIABILITAS 90\nKas dan bank 777\namortisasi (EBITDA) dibagi bunga\n1\n")

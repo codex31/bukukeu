@@ -455,7 +455,7 @@ def parse_financials(text, line_pages=None):
             continue
         if re.fullmatch(r"[\d\s]+", _l.strip()):  # pure year row, any padding width (Toyota 310ch)
             year_header[_i] = _ys
-        elif len(_l) < 160 and re.search(r"\b(?:19|20)\d\d(?:[\s,]+(?:19|20)\d\d)+\b", _l):
+        elif len(_l) < 160 and re.search(r"\b(?:19|20)\d\d(?:(?:[\s,/&]+|[\s,]*\b(?:and|dan)\b[\s,]*)(?:19|20)\d\d)+\b", _l):  # word-joined captions "2025 dan 2024"/"2025 and 2024"/"2025/2024" (issue #7)
             _rest = re.sub(r"\b(?:19|20)\d\d\b", " ", _l)
             if not re.search(r"\d{3,}|[.,]\d{3}|\d\s\d{3}", _rest):
                 year_header[_i] = _ys

@@ -8,6 +8,11 @@ MAJOR = breaking changes. Single source of truth: [`VERSION`](VERSION).
 
 ## [Unreleased]
 
+## [1.0.0-alpha.15] - 2026-12-14
+
+### Fixed
+- (#7) Period captions that join years with a word (`31 Desember 2025 dan 2024`, `December 31, 2025 and 2024`, `2025/2024`, `2025 & 2024`) were not recognized as column headers: the prior-year column vanished from `comparatives`/`periods`, and space-grouped amounts (`210 000 180 000`) merged both columns into one value (scaled, net income was off by orders of magnitude). Header detection now accepts `and`/`dan`/`/`/`,`/`&` separators between years; the existing amount-line guard (no 3+ digit numbers outside the years) is unchanged.
+
 ## [1.0.0-alpha.14] - 2026-12-14
 
 ### Fixed
